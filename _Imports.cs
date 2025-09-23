@@ -10,4 +10,4 @@ global using System;
 global using System.Linq;   // Для .Where, .ToList(), .ForEach
 global using System.Net;    // Для WebUtility.HtmlDecode
 global using System.Collections.Concurrent;
-
+global using System.Text;

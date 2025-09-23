@@ -1,32 +1,34 @@
 var builder = WebApplication.CreateBuilder(args);
 
-// --- Налаштування Serilog ---
-// Створюємо конфігурацію логера
+// --- пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ Serilog ---
+// пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅ
 Log.Logger = new LoggerConfiguration()
-    .MinimumLevel.Debug() // Мінімальний рівень логування: Debug і вище
-    .MinimumLevel.Override("Microsoft", LogEventLevel.Warning) // Знижуємо рівень для логів від Microsoft-фреймворку
-    .MinimumLevel.Override("System", LogEventLevel.Warning)    // Знижуємо рівень для логів від System-фреймворку
-    .Enrich.FromLogContext() // Дозволяє додавати контекстні властивості до логів
-    .Enrich.WithMachineName() // Тепер доступно завдяки Serilog.Enrichers.Environment
-    .Enrich.WithProcessId()   // Тепер доступно завдяки Serilog.Enrichers.Process
-    .Enrich.WithThreadId()    // Тепер доступно завдяки Serilog.Enrichers.Thread
-    .WriteTo.Console() // Запис логів у консоль (корисно для Docker)
+    .MinimumLevel.Debug() // МіпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ: Debug пїЅ пїЅпїЅпїЅпїЅ
+    .MinimumLevel.Override("Microsoft", LogEventLevel.Warning) // пїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅ пїЅпїЅпїЅпїЅ пїЅпїЅ Microsoft-пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ
+    .MinimumLevel.Override("System", LogEventLevel.Warning)    // пїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅ пїЅпїЅпїЅпїЅ пїЅпїЅ System-пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ
+    .Enrich.FromLogContext() // пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅ пїЅпїЅпїЅпїЅ
+    .Enrich.WithMachineName() // пїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅ Serilog.Enrichers.Environment
+    .Enrich.WithProcessId()   // пїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅ Serilog.Enrichers.Process
+    .Enrich.WithThreadId()    // пїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅ Serilog.Enrichers.Thread
+    .WriteTo.Console() // пїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅ пїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅ (пїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅ Docker)
     .WriteTo.File(
-        path: "logs/log-.txt", // Шлях до файлів логів усередині контейнера
-        rollingInterval: RollingInterval.Day, // Тепер доступно завдяки Serilog.Sinks.File
-        fileSizeLimitBytes: 10 * 1024 * 1024, // 10 MB на файл
-        rollOnFileSizeLimit: true, // Створювати новий файл при досягненні ліміту
-        retainedFileCountLimit: 7, // Зберігати останні 7 файлів
+        path: "logs/log-.txt", // пїЅпїЅпїЅпїЅ пїЅпїЅ пїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ
+        rollingInterval: RollingInterval.Day, // пїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅ Serilog.Sinks.File
+        fileSizeLimitBytes: 10 * 1024 * 1024, // 10 MB пїЅпїЅ пїЅпїЅпїЅпїЅ
+        rollOnFileSizeLimit: true, // пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅ пїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅ
+        retainedFileCountLimit: 7, // пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅ 7 пїЅпїЅпїЅпїЅпїЅ
         outputTemplate: "{Timestamp:yyyy-MM-dd HH:mm:ss.fff zzz} [{Level:u3}] {Message:lj}{NewLine}{Exception}"
     )
-    .CreateLogger(); // Створюємо екземпляр логера
+    .CreateLogger(); // пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅ
 
-// Інтегруємо Serilog з хостом ASP.NET Core
-// Це метод розширення, який надається пакетом Serilog.AspNetCore
+builder.Services.AddHttpClient<SmartFetcher>();
+
+// пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ Serilog пїЅ пїЅпїЅпїЅпїЅпїЅпїЅ ASP.NET Core
+// пїЅпїЅ пїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ, пїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅ Serilog.AspNetCore
 builder.Host.UseSerilog();
-// --- Кінець налаштування Serilog ---
+// --- КіпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ Serilog ---
 
-// Додаємо підтримку HttpClientFactory
+// пїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ HttpClientFactory
 builder.Services.AddHttpClient();
 
 // Add services to the container.
@@ -41,8 +43,8 @@ if (app.Environment.IsDevelopment())
     app.MapOpenApi();
 }
 
-// Додаємо middleware для логування HTTP-запитів.
-// Це метод розширення, який також надається пакетом Serilog.AspNetCore
+// пїЅпїЅпїЅпїЅпїЅпїЅ middleware пїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ HTTP-пїЅпїЅпїЅпїЅпїЅпїЅ.
+// пїЅпїЅ пїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ, пїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅ Serilog.AspNetCore
 app.UseSerilogRequestLogging();
 
 app.UseHttpsRedirection();

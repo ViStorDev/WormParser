@@ -1,4 +1,11 @@
-﻿namespace WebParser.Controllers;
+﻿using System.Collections.Concurrent;
+using System.Text;
+using System.Text.RegularExpressions;
+using Microsoft.AspNetCore.Mvc;
+using Newtonsoft.Json;
+using WebParser.Helpers;
+
+namespace WebParser.Controllers;
 
 [ApiController]
 [Route("parser")]
@@ -10,18 +17,16 @@ public class ParserController : ControllerBase
     private readonly IConfiguration _configuration;
 
     private static SemaphoreSlim _semaphore;
+    private static int _sleepTime = 0;
+    private static readonly HashSet<string> _sentLinks = new HashSet<string>();
 
     private string DomainNamePattern => _configuration?.GetValue<string>("FilterSettings:DomainNamePattern") ?? "";
-
-    private static int _sleepTime = 0;
-
-    // ✅ зберігаємо всі унікальні вже відправлені посилання
-    private static readonly HashSet<string> _sentLinks = new HashSet<string>();
 
     public ParserController(IConfiguration configuration, ILogger<ParserController> logger)
     {
         _configuration = configuration;
         _logger = logger;
+
         var maxExec = _configuration?.GetValue<int>("ParallelExecutions:MaxNumber") ?? 10;
         _semaphore = new SemaphoreSlim(maxExec, maxExec);
         _urlDomainRegex = new Regex(DomainNamePattern, RegexOptions.IgnoreCase);
@@ -36,50 +41,25 @@ public class ParserController : ControllerBase
         [FromQuery] string? webhookUrl = null,
         [FromQuery] int maxLinks = 0,
         [FromQuery] bool isClean = true,
-        [FromQuery] int sleepTime = 0)
+        [FromQuery] int sleepTime = 0,
+        [FromQuery] bool useDynamicRendering = false)
     {
         _sleepTime = sleepTime;
+        var summaries = new ConcurrentBag<SiteSummary>();
+        var visitedUrls = new ConcurrentDictionary<string, bool>();
+        var tasks = new List<Task>();
 
         _logger.LogInformation("Отримано запит на парсинг URL-адрес: {Urls}", string.Join(", ", urls));
-        if (!string.IsNullOrEmpty(webhookUrl))
-        {
-            _logger.LogInformation("Webhook URL для відправки Link об'єктів: {WebhookUrl}", webhookUrl);
-            if (_sleepTime > 0)
-                _logger.LogInformation("Використовується інтервал відправки вебхуків: {IntervalSeconds} сек.", _sleepTime);
-        }
+        if (!string.IsNullOrEmpty(webhookUrl) && _sleepTime > 0)
+            _logger.LogInformation("Використовується інтервал відправки вебхуків: {IntervalSeconds} сек.", _sleepTime);
 
-        var summaries = new List<SiteSummary>();
-        var visitedUrls = new HashSet<string>();
-        var tasks = new List<Task>();
+        var fetcher = new SmartFetcher(_httpClient);
 
         foreach (var url in urls)
         {
-            tasks.Add(Task.Run(async () =>
-            {
-                await _semaphore.WaitAsync();
-                try
-                {
-                    if (!Uri.TryCreate(url, UriKind.Absolute, out var _))
-                    {
-                        _logger.LogWarning("Недійсний стартовий URL: {Url}", url);
-                        return;
-                    }
-
-                    var matchValue = _urlDomainRegex.Matches(url).FirstOrDefault()?.Groups[1].Value;
-                    var summ = new SiteSummary { Url = url };
-
-                    await GetSiteSummaryRecursive(url, summ, visitedUrls, webhookUrl, matchValue, maxLinks, isClean);
-
-                    if (string.IsNullOrEmpty(webhookUrl))
-                    {
-                        summaries.Add(summ);
-                    }
-                }
-                finally
-                {
-                    _semaphore.Release();
-                }
-            }));
+            tasks.Add(Task.Run(() =>
+                ProcessUrlAsync(url, summaries, visitedUrls, webhookUrl, maxLinks, isClean, fetcher, useDynamicRendering)
+            ));
         }
 
         await Task.WhenAll(tasks);
@@ -89,41 +69,71 @@ public class ParserController : ControllerBase
             _logger.LogInformation("Запит на парсинг завершено (обробка вебхуків).");
             return Ok("Webhook processing initiated. Unique links will be sent to the provided URL.");
         }
-        else
+
+        _logger.LogInformation("Запит на парсинг завершено. Знайдено {Count} зведень.", summaries.Count);
+        return Ok(summaries);
+    }
+
+    private async Task ProcessUrlAsync(
+        string url,
+        ConcurrentBag<SiteSummary> summaries,
+        ConcurrentDictionary<string, bool> visitedUrls,
+        string? webhookUrl,
+        int maxLinks,
+        bool isClean,
+        SmartFetcher fetcher,
+        bool useDynamicRendering)
+    {
+        try
         {
-            _logger.LogInformation("Запит на парсинг завершено. Знайдено {Count} зведень.", summaries.Count);
-            return Ok(summaries);
+            await _semaphore.WaitAsync();
+            try
+            {
+                if (!Uri.TryCreate(url, UriKind.Absolute, out _))
+                {
+                    _logger.LogWarning("Недійсний стартовий URL: {Url}", url);
+                    return;
+                }
+
+                var matchValue = _urlDomainRegex.Matches(url).FirstOrDefault()?.Groups[1].Value;
+                var summ = new SiteSummary { Url = url };
+
+                await GetSiteSummaryRecursiveAsync(url, summ, visitedUrls, webhookUrl, matchValue, maxLinks, isClean, fetcher, useDynamicRendering);
+
+                if (string.IsNullOrEmpty(webhookUrl))
+                    summaries.Add(summ);
+            }
+            finally
+            {
+                try { _semaphore.Release(); }
+                catch (SemaphoreFullException)
+                {
+                    _logger.LogWarning("Спроба звільнити семафор більше ніж max count для URL {Url}", url);
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Помилка ProcessUrlAsync для URL {Url}", url);
         }
     }
 
-    private async Task GetSiteSummaryRecursive(
+    private async Task GetSiteSummaryRecursiveAsync(
         string url,
         SiteSummary summ,
-        HashSet<string> visitedUrls,
+        ConcurrentDictionary<string, bool> visitedUrls,
         string? webhookUrl,
         string? matchValue,
         int maxLinks,
         bool isClean,
-        int currentCount = 0)
+        SmartFetcher fetcher,
+        bool useDynamicRendering)
     {
-        if (!Uri.TryCreate(url, UriKind.Absolute, out var currentUri))
-        {
-            _logger.LogWarning("Недійсний URL: {Url}", url);
-            return;
-        }
-
-        if (maxLinks > 0 && currentCount >= maxLinks)
-        {
-            _logger.LogInformation("Досягнуто ліміт посилань ({MaxLinks}) для URL {Url}", maxLinks, url);
-            return;
-        }
-
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var currentUri)) return;
         string normalizedUrl = currentUri.AbsoluteUri.TrimEnd('/');
-        if (!visitedUrls.Add(normalizedUrl))
-        {
-            _logger.LogInformation("URL {NormalizedUrl} вже був відвіданий. Пропуск рекурсії.", normalizedUrl);
-            return;
-        }
+
+        if (!visitedUrls.TryAdd(normalizedUrl, true)) return;
+        if (maxLinks > 0 && summ.Links.Count >= maxLinks) return;
 
         var link = new Link { Url = normalizedUrl };
         var domainName = _urlDomainRegex.Matches(url).FirstOrDefault()?.Groups[1]?.Value;
@@ -132,39 +142,26 @@ public class ParserController : ControllerBase
         if (isExternalDomain)
         {
             link.Data = "Посилання на додаткові ресурси";
-            if (!string.IsNullOrEmpty(webhookUrl))
-                await SendWebhookAsync(webhookUrl, link);
-            else
-                summ.Links.Add(link);
-
+            if (!string.IsNullOrEmpty(webhookUrl)) await SendWebhookAsync(webhookUrl, link);
+            else summ.Links.Add(link);
             return;
         }
 
         try
         {
-            var response = await GetContentAsync(normalizedUrl);
-            if (response.IsSuccessStatusCode)
-            {
-                var content = await response.Content.ReadAsStringAsync();
+            var content = await fetcher.GetHtmlAsync(normalizedUrl, useDynamicRendering);
+            if (string.IsNullOrEmpty(content)) return;
 
-                link.Data = isClean
-                    ? TextCleaner.ExtractCleanTextFromHtml(content)
-                    : content;
+            link.Data = isClean ? TextCleaner.ExtractCleanTextFromHtml(content) : content;
 
-                if (!string.IsNullOrEmpty(webhookUrl))
-                    await SendWebhookAsync(webhookUrl, link);
-                else
-                    summ.Links.Add(link);
+            if (!string.IsNullOrEmpty(webhookUrl)) await SendWebhookAsync(webhookUrl, link);
+            else summ.Links.Add(link);
 
-                var linksOnPage = HtmlLinkExtractor.ExtractAbsoluteLinksOnlyWithRegex(content, normalizedUrl);
-                if (linksOnPage != null && linksOnPage.Any())
-                {
-                    foreach (var l in linksOnPage)
-                    {
-                        await GetSiteSummaryRecursive(l, summ, visitedUrls, webhookUrl, matchValue, maxLinks, isClean, summ.Links.Count);
-                    }
-                }
-            }
+            var linksOnPage = fetcher.ExtractLinks(content, normalizedUrl);
+            var tasks = linksOnPage.Select(l =>
+                Task.Run(() => GetSiteSummaryRecursiveAsync(l, summ, visitedUrls, webhookUrl, matchValue, maxLinks, isClean, fetcher, useDynamicRendering))
+            );
+            await Task.WhenAll(tasks);
         }
         catch (Exception ex)
         {
@@ -176,21 +173,15 @@ public class ParserController : ControllerBase
     {
         try
         {
-            // ✅ Унікальність
             lock (_sentLinks)
             {
-                if (!_sentLinks.Add(link.Url))
-                {
-                    _logger.LogInformation("URL {Url} вже був відправлений раніше. Пропускаємо.", link.Url);
-                    return;
-                }
+                if (!_sentLinks.Add(link.Url)) return;
             }
 
-            if (_sleepTime > 0)
-                await Task.Delay(_sleepTime * 1000);
+            if (_sleepTime > 0) await Task.Delay(_sleepTime * 1000);
 
             var jsonContent = JsonConvert.SerializeObject(link);
-            var httpContent = new StringContent(jsonContent, System.Text.Encoding.UTF8, "application/json");
+            var httpContent = new StringContent(jsonContent, Encoding.UTF8, "application/json");
             var response = await _httpClient.PostAsync(webhookUrl, httpContent);
 
             if (response.IsSuccessStatusCode)
@@ -205,22 +196,4 @@ public class ParserController : ControllerBase
                 webhookUrl, link.Url, ex.Message);
         }
     }
-
-    private async Task<HttpResponseMessage> GetContentAsync(string url)
-    {
-        try
-        {
-            var response = await _httpClient.GetAsync(url);
-            response.EnsureSuccessStatusCode();
-            return response;
-        }
-        catch (Exception ex)
-        {
-            return new HttpResponseMessage(System.Net.HttpStatusCode.InternalServerError)
-            {
-                ReasonPhrase = ex.Message
-            };
-        }
-    }
 }
-
