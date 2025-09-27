@@ -1,11 +1,4 @@
-﻿using System.Collections.Concurrent;
-using System.Text;
-using System.Text.RegularExpressions;
-using Microsoft.AspNetCore.Mvc;
-using Newtonsoft.Json;
-using WebParser.Helpers;
-
-namespace WebParser.Controllers;
+﻿namespace WebParser.Controllers;
 
 [ApiController]
 [Route("parser")]
@@ -49,6 +42,9 @@ public class ParserController : ControllerBase
         var visitedUrls = new ConcurrentDictionary<string, bool>();
         var tasks = new List<Task>();
 
+        // Зчитуємо тимчасовий ключ із заголовку
+        var tempApiKey = Request.Headers["X-API-KEY"].FirstOrDefault();
+
         _logger.LogInformation("Отримано запит на парсинг URL-адрес: {Urls}", string.Join(", ", urls));
         if (!string.IsNullOrEmpty(webhookUrl) && _sleepTime > 0)
             _logger.LogInformation("Використовується інтервал відправки вебхуків: {IntervalSeconds} сек.", _sleepTime);
@@ -58,7 +54,7 @@ public class ParserController : ControllerBase
         foreach (var url in urls)
         {
             tasks.Add(Task.Run(() =>
-                ProcessUrlAsync(url, summaries, visitedUrls, webhookUrl, maxLinks, isClean, fetcher, useDynamicRendering)
+                ProcessUrlAsync(url, summaries, visitedUrls, webhookUrl, maxLinks, isClean, fetcher, useDynamicRendering, tempApiKey)
             ));
         }
 
@@ -82,7 +78,8 @@ public class ParserController : ControllerBase
         int maxLinks,
         bool isClean,
         SmartFetcher fetcher,
-        bool useDynamicRendering)
+        bool useDynamicRendering,
+        string? tempApiKey) // додано
     {
         try
         {
@@ -98,7 +95,7 @@ public class ParserController : ControllerBase
                 var matchValue = _urlDomainRegex.Matches(url).FirstOrDefault()?.Groups[1].Value;
                 var summ = new SiteSummary { Url = url };
 
-                await GetSiteSummaryRecursiveAsync(url, summ, visitedUrls, webhookUrl, matchValue, maxLinks, isClean, fetcher, useDynamicRendering);
+                await GetSiteSummaryRecursiveAsync(url, summ, visitedUrls, webhookUrl, matchValue, maxLinks, isClean, fetcher, useDynamicRendering, tempApiKey);
 
                 if (string.IsNullOrEmpty(webhookUrl))
                     summaries.Add(summ);
@@ -127,7 +124,8 @@ public class ParserController : ControllerBase
         int maxLinks,
         bool isClean,
         SmartFetcher fetcher,
-        bool useDynamicRendering)
+        bool useDynamicRendering,
+        string? tempApiKey) // додано
     {
         if (!Uri.TryCreate(url, UriKind.Absolute, out var currentUri)) return;
         string normalizedUrl = currentUri.AbsoluteUri.TrimEnd('/');
@@ -142,7 +140,7 @@ public class ParserController : ControllerBase
         if (isExternalDomain)
         {
             link.Data = "Посилання на додаткові ресурси";
-            if (!string.IsNullOrEmpty(webhookUrl)) await SendWebhookAsync(webhookUrl, link);
+            if (!string.IsNullOrEmpty(webhookUrl)) await SendWebhookAsync(webhookUrl, link, tempApiKey);
             else summ.Links.Add(link);
             return;
         }
@@ -154,12 +152,12 @@ public class ParserController : ControllerBase
 
             link.Data = isClean ? TextCleaner.ExtractCleanTextFromHtml(content) : content;
 
-            if (!string.IsNullOrEmpty(webhookUrl)) await SendWebhookAsync(webhookUrl, link);
+            if (!string.IsNullOrEmpty(webhookUrl)) await SendWebhookAsync(webhookUrl, link, tempApiKey);
             else summ.Links.Add(link);
 
             var linksOnPage = fetcher.ExtractLinks(content, normalizedUrl);
             var tasks = linksOnPage.Select(l =>
-                Task.Run(() => GetSiteSummaryRecursiveAsync(l, summ, visitedUrls, webhookUrl, matchValue, maxLinks, isClean, fetcher, useDynamicRendering))
+                Task.Run(() => GetSiteSummaryRecursiveAsync(l, summ, visitedUrls, webhookUrl, matchValue, maxLinks, isClean, fetcher, useDynamicRendering, tempApiKey))
             );
             await Task.WhenAll(tasks);
         }
@@ -169,7 +167,7 @@ public class ParserController : ControllerBase
         }
     }
 
-    private async Task SendWebhookAsync(string webhookUrl, Link link)
+    private async Task SendWebhookAsync(string webhookUrl, Link link, string? tempApiKey)
     {
         try
         {
@@ -182,6 +180,13 @@ public class ParserController : ControllerBase
 
             var jsonContent = JsonConvert.SerializeObject(link);
             var httpContent = new StringContent(jsonContent, Encoding.UTF8, "application/json");
+
+            // Використовуємо тимчасовий ключ із запиту, якщо він є
+            if (!string.IsNullOrEmpty(tempApiKey))
+            {
+                httpContent.Headers.Add("X-API-KEY", tempApiKey);
+            }
+
             var response = await _httpClient.PostAsync(webhookUrl, httpContent);
 
             if (response.IsSuccessStatusCode)
