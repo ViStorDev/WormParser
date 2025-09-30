@@ -20,8 +20,8 @@ public class ParserController : ControllerBase
         _configuration = configuration;
         _logger = logger;
 
-        var maxExec = _configuration?.GetValue<int>("ParallelExecutions:MaxNumber") ?? 10;
-        _semaphore = new SemaphoreSlim(maxExec, maxExec);
+        //var maxExec = _configuration?.GetValue<int>("ParallelExecutions:MaxNumber") ?? 10;
+        //_semaphore = new SemaphoreSlim(maxExec, maxExec);
         _urlDomainRegex = new Regex(DomainNamePattern, RegexOptions.IgnoreCase);
     }
 
@@ -35,12 +35,14 @@ public class ParserController : ControllerBase
         [FromQuery] int maxLinks = 0,
         [FromQuery] bool isClean = true,
         [FromQuery] int sleepTime = 0,
-        [FromQuery] bool useDynamicRendering = false)
+        [FromQuery] bool useDynamicRendering = false,
+        [FromQuery] int maxExec = 10)
     {
         _sleepTime = sleepTime;
         var summaries = new ConcurrentBag<SiteSummary>();
         var visitedUrls = new ConcurrentDictionary<string, bool>();
         var tasks = new List<Task>();
+        _semaphore = new SemaphoreSlim(maxExec, maxExec);
 
         // Зчитуємо тимчасовий ключ із заголовку
         var tempApiKey = Request.Headers["X-API-KEY"].FirstOrDefault();
