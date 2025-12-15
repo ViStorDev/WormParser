@@ -1,23 +1,43 @@
-﻿.css
+﻿# Розширення файлів
+.css
 .js
 .php
-wp-json
 .png
 .jpg
-.docx
-/fonts.
-widget.
-maps.
 .jpeg
-google.com
-youtube.com
 .svg
 .gif
 .ico
 .pdf
+.docx
 .zip
 .tar
 .gz
+
+# Технічні шляхи
+wp-json
+/fonts.
+widget.
+maps.
 login.
 .sf16
 -website-
+
+# Схеми URL (не HTTP)
+mailto:
+tel:
+viber:
+whatsapp:
+telegram:
+skype:
+javascript:
+
+# Соціальні мережі та сервіси
+facebook.com
+instagram.com
+twitter.com
+linkedin.com
+youtube.com
+tiktok.com
+pinterest.com
+google.com

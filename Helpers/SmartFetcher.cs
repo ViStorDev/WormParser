@@ -1,22 +1,30 @@
 ﻿using System.Net.Http;
 using HtmlAgilityPack;
 using Microsoft.Playwright;
-
-using System.Net.Http;
-using HtmlAgilityPack;
-using Microsoft.Playwright;
+using Serilog;
 
 namespace WebParser.Helpers
 {
+    /// <summary>
+    /// Розумний завантажувач HTML-контенту з підтримкою статичних та динамічних сайтів
+    /// </summary>
     public class SmartFetcher
     {
         private readonly HttpClient _httpClient;
+        private readonly HashSet<string> _excludedPatterns;
 
+        /// <summary>
+        /// Конструктор з ініціалізацією HTTP-клієнта та завантаженням фільтрів з filterConfig.txt
+        /// </summary>
+        /// <param name="httpClient">Налаштований HTTP-клієнт для запитів</param>
         public SmartFetcher(HttpClient httpClient)
         {
             _httpClient = httpClient;
 
-            // Додаємо стандартний User-Agent
+            // Завантажуємо фільтри з filterConfig.txt (єдине джерело фільтрації)
+            _excludedPatterns = LoadFilterConfig();
+
+            // Додаємо стандартний User-Agent для імітації браузера (запобігає блокуванню деякими сайтами)
             if (!_httpClient.DefaultRequestHeaders.UserAgent.Any())
             {
                 _httpClient.DefaultRequestHeaders.UserAgent.ParseAdd(
@@ -27,63 +35,108 @@ namespace WebParser.Helpers
         }
 
         /// <summary>
-        /// Отримує HTML з сайту. Використовує Playwright для динамічних сайтів, або HttpClient для статичних.
+        /// Завантажує фільтри посилань з файлу filterConfig.txt
         /// </summary>
+        /// <returns>HashSet з патернами для фільтрації (schemes, domains, extensions)</returns>
+        private static HashSet<string> LoadFilterConfig()
+        {
+            try
+            {
+                string configPath = "filterConfig.txt";
+
+                // Спочатку шукаємо у поточній директорії
+                if (!File.Exists(configPath))
+                {
+                    // Якщо не знайдено, шукаємо у базовій директорії додатку
+                    var baseDirPath = Path.Combine(AppContext.BaseDirectory, "filterConfig.txt");
+                    if (File.Exists(baseDirPath))
+                        configPath = baseDirPath;
+                    else
+                    {
+                        Log.Warning("[SmartFetcher] filterConfig.txt не знайдено. Фільтрація вимкнена.");
+                        return new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    }
+                }
+
+                // Читаємо всі рядки з файлу
+                var lines = File.ReadAllLines(configPath)
+                    .Select(l => l.Trim().TrimStart('\uFEFF', '\u200B')) // Видаляємо BOM
+                    .Where(l => !string.IsNullOrWhiteSpace(l) && !l.StartsWith("#")) // Пропускаємо коментарі
+                    .ToArray();
+
+                Log.Information("[SmartFetcher] Завантажено {Count} фільтрів з filterConfig.txt", lines.Length);
+                return new HashSet<string>(lines, StringComparer.OrdinalIgnoreCase);
+            }
+            catch (Exception ex)
+            {
+                Log.Error(ex, "[SmartFetcher] Помилка читання filterConfig.txt");
+                return new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            }
+        }
+
+        /// <summary>
+        /// Отримує HTML-контент з веб-сайту з автоматичним вибором методу
+        /// </summary>
+        /// <param name="url">URL-адреса для завантаження</param>
+        /// <param name="useDynamicRendering">
+        /// true = використовувати Playwright (браузер) для сайтів з JavaScript;
+        /// false = використовувати HttpClient (швидше, для статичних сайтів)
+        /// </param>
+        /// <returns>HTML-контент або порожній рядок у разі помилки</returns>
         public async Task<string> GetHtmlAsync(string url, bool useDynamicRendering = false)
         {
+            // Режим 1: Динамічний рендеринг за допомогою Playwright (Chromium)
             if (useDynamicRendering)
             {
                 try
                 {
+                    // Запускаємо Playwright для автоматизації браузера
                     using var playwright = await Playwright.CreateAsync();
+                    
+                    // Відкриваємо Chromium у headless-режимі (без GUI)
                     await using var browser = await playwright.Chromium.LaunchAsync(new BrowserTypeLaunchOptions { Headless = true });
                     var page = await browser.NewPageAsync();
+                    
+                    // Переходимо на сайт і чекаємо повного завантаження (включаючи JavaScript)
                     await page.GotoAsync(url, new PageGotoOptions { WaitUntil = WaitUntilState.NetworkIdle });
+                    
+                    // Повертаємо HTML-контент після виконання всього JavaScript
                     return await page.ContentAsync();
                 }
                 catch (Exception ex)
                 {
-                    Console.WriteLine($"SmartFetcher Playwright Error for {url}: {ex.Message}");
+                    Log.Warning(ex, "[SmartFetcher] Помилка Playwright для {Url}", url);
                     return string.Empty;
                 }
             }
+            // Режим 2: Статичне завантаження через HttpClient (швидше)
             else
             {
                 try
                 {
+                    // Виконуємо HTTP GET-запит (завантажуємо лише заголовки спочатку)
                     using var response = await _httpClient.GetAsync(url, HttpCompletionOption.ResponseHeadersRead);
-                    response.EnsureSuccessStatusCode();
+                    response.EnsureSuccessStatusCode(); // Перевіряємо статус-код (200 OK)
+                    
+                    // Читаємо вміст відповіді як потік
                     using var stream = await response.Content.ReadAsStreamAsync();
                     using var reader = new StreamReader(stream);
                     return await reader.ReadToEndAsync();
                 }
                 catch (Exception ex)
                 {
-                    Console.WriteLine($"SmartFetcher HttpClient Error for {url}: {ex.Message}");
+                    Log.Warning(ex, "[SmartFetcher] Помилка HttpClient для {Url}", url);
                     return string.Empty;
                 }
             }
         }
 
         /// <summary>
-        /// Витягує чистий текст зі сторінки
+        /// Витягує всі посилання з HTML-сторінки, нормалізуючи їх до абсолютних URL
         /// </summary>
-        public string ExtractText(string html)
-        {
-            if (string.IsNullOrEmpty(html)) return string.Empty;
-
-            var doc = new HtmlDocument();
-            doc.LoadHtml(html);
-
-            return HtmlEntity.DeEntitize(doc.DocumentNode.InnerText)
-                .Replace("\r", "")
-                .Replace("\n\n", "\n")
-                .Trim();
-        }
-
-        /// <summary>
-        /// Витягує всі абсолютні посилання з HTML, нормалізує URL без фрагментів, пропускає соцмережі
-        /// </summary>
+        /// <param name="html">HTML-контент</param>
+        /// <param name="baseUrl">Базова URL-адреса для розв'язання відносних посилань</param>
+        /// <returns>Список унікальних абсолютних URL (без фрагментів #)</returns>
         public List<string> ExtractLinks(string html, string baseUrl)
         {
             var links = new List<string>();
@@ -93,25 +146,32 @@ namespace WebParser.Helpers
             doc.LoadHtml(html);
 
             var baseUri = new Uri(baseUrl);
+            
+            // Знаходимо всі <a> теги з атрибутом href
             foreach (var node in doc.DocumentNode.SelectNodes("//a[@href]") ?? Enumerable.Empty<HtmlNode>())
             {
-                var href = node.GetAttributeValue("href", "").Trim();
+                var href = node.GetAttributeValue("href", "")?.Trim();
 
                 if (string.IsNullOrWhiteSpace(href))
                     continue;
 
-                // Пропускаємо нестандартні схеми та соцмережі
-                if (href.StartsWith("mailto:") || href.StartsWith("tel:") || href.StartsWith("viber:") ||
-                    href.Contains("facebook.com") || href.Contains("instagram.com") || href.Contains("twitter.com"))
-                    continue;
-
+                // Перетворюємо відносні посилання на абсолютні
                 if (Uri.TryCreate(baseUri, href, out var absoluteUri))
                 {
+                    // Нормалізуємо URL: видаляємо фрагменти (#section) та кінцевий слеш
                     var normalized = absoluteUri.GetLeftPart(UriPartial.Path).TrimEnd('/');
-                    links.Add(normalized);
+
+                    // Фільтруємо за всіма патернами з filterConfig.txt (схеми, домени, розширення)
+                    if (_excludedPatterns.Any(pattern => normalized.Contains(pattern, StringComparison.OrdinalIgnoreCase) || 
+                                                          href.StartsWith(pattern, StringComparison.OrdinalIgnoreCase)))
+                        continue;
+                    
+                    if (!string.IsNullOrWhiteSpace(normalized))
+                        links.Add(normalized);
                 }
             }
 
+            // Повертаємо лише унікальні посилання
             return links.Distinct().ToList();
         }
     }

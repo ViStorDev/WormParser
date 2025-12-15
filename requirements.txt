@@ -1,0 +1,3 @@
+# Залежності для test_webhook.py
+flask==3.0.0
+requests==2.31.0
