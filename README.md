@@ -155,3 +155,8 @@ curl "http://localhost:5000/parser/jobs/$JOB_ID" | jq '.results'
 - **> 100 посилань** → Використовуйте асинхронний API
 - **Вебхуки** → Результати надсилаються автоматично
 - **Polling** → Перевіряйте статус кожні 5-10 секунд
+
+### Docker container
+```bash
+docker push mulatte8/wormparser:tagname
+```
